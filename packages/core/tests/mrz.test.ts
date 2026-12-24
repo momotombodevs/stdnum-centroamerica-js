@@ -13,6 +13,8 @@ documentSuite('mrz.td1', () => new Td1(), {
     'ICAO, con saltos de línea': TD1,
     'ICAO, en una línea': oneLine(TD1),
     'tarjeta pasaporte (tipo P)': `P${TD1.slice(1)}`,
+    'día de nacimiento desconocido': TD1.replace('7408122F', '7408<<7F'),
+    'solo el año de nacimiento': TD1.replace('7408122F', '74<<<<1F').replace('<<<6\n', '<<<4\n'),
   },
   invalidos: {
     vacío: '',
@@ -29,7 +31,12 @@ documentSuite('mrz.td1', () => new Td1(), {
 });
 
 documentSuite('mrz.td2', () => new Td2(), {
-  validos: { 'ICAO, con saltos de línea': TD2, 'ICAO, en una línea': oneLine(TD2) },
+  validos: {
+    'ICAO, con saltos de línea': TD2,
+    'ICAO, en una línea': oneLine(TD2),
+    'día de nacimiento desconocido': TD2.replace('7408122F', '7408<<7F'),
+    'solo el año de nacimiento': TD2.replace('7408122F', '74<<<<1F').replace(/6$/, '4'),
+  },
   invalidos: {
     vacío: '',
     'líneas incompletas': TD2.slice(0, 40),
@@ -49,6 +56,8 @@ documentSuite('mrz.td3', () => new Td3(), {
     'ICAO, en una línea': oneLine(TD3),
     'ICAO, en minúsculas': TD3.toLowerCase(),
     'sexo no especificado': TD3.replace('7408122F', '7408122<'),
+    'día de nacimiento desconocido': TD3.replace('7408122F', '7408<<7F'),
+    'solo el año de nacimiento': TD3.replace('7408122F', '74<<<<1F').replace(/10$/, '18'),
   },
   invalidos: {
     vacío: '',
@@ -71,6 +80,15 @@ function longTd1(check: string): string {
   const l2 = `7408122F1204159UTO${'<'.repeat(11)}`;
   const composite = cd(l1.slice(5, 30) + l2.slice(0, 7) + l2.slice(8, 15) + l2.slice(18, 29));
   return l1 + l2 + String(composite) + 'ERIKSSON<<ANNA'.padEnd(30, '<');
+}
+
+/** El ejemplo TD3 de ICAO con otra fecha de nacimiento o de vencimiento y sus dígitos recalculados. */
+function td3WithDates(dates: { birth?: string; birthCheck?: string; expiry?: string }): string {
+  const { birth = '740812', expiry = '120415' } = dates;
+  const birthCheck = dates.birthCheck ?? String(cd(birth));
+  const l2 = `L898902C36UTO${birth}${birthCheck}F${expiry}${cd(expiry)}ZE184226B<<<<<1`;
+  const composite = cd(l2.slice(0, 10) + l2.slice(13, 20) + l2.slice(21, 43));
+  return `${TD3.slice(0, 44)}${l2}${composite}`;
 }
 
 describe('MRZ', () => {
@@ -140,6 +158,29 @@ describe('MRZ', () => {
     const l2 = 'L898902C36UTO<<<<<<5F1204159ZE184226B<<<<<1';
     const mrz = `P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<${l2}0`;
     expect(new Td3().validate(mrz).error).toBe(ValidationError.Component);
+  });
+
+  // ICAO Doc 9303-3, 4.8: las posiciones desconocidas llevan `<`. Sin ejemplo oficial.
+  it.each(['7408<<', '74<<<<', '74<<12', '<<0812', '<<08<<', '<<<<31'])('nacimiento conocido en parte: %s', (birth) => {
+    const mrz = td3WithDates({ birth });
+    expect(new Td3().validate(mrz).error).toBeNull();
+    expect(new Td3().parse(mrz)?.birthDate).toBe(birth);
+  });
+
+  it.each(['7413<<', '7400<<', '74<<32', '74<<00', '<<0230', '74081<', '7408<1', '7<0812', '<<<<<1'])(
+    'una fecha parcial imposible es un error de componente: %s',
+    (birth) => {
+      expect(new Td3().validate(td3WithDates({ birth })).error).toBe(ValidationError.Component);
+    },
+  );
+
+  it.each(['<', '0'])('una fecha parcial no acepta %s como dígito', (birthCheck) => {
+    const mrz = td3WithDates({ birth: '7408<<', birthCheck });
+    expect(new Td3().validate(mrz).error).toBe(ValidationError.Checksum);
+  });
+
+  it('el vencimiento no puede ser parcial', () => {
+    expect(new Td3().validate(td3WithDates({ expiry: '1204<<' })).error).toBe(ValidationError.Component);
   });
 
   it('datos opcionales vacíos aceptan dígito < o 0', () => {

@@ -26,7 +26,7 @@ export class MrzData {
     readonly documentNumber: string,
     /** Código ICAO de la nacionalidad. */
     readonly nationality: string,
-    /** AAMMDD, o null si no se especifica. */
+    /** AAMMDD, con `<<` en el año, el mes o el día que se desconozca, o null si no se especifica. */
     readonly birthDate: string | null,
     /** `M`, `F` o `X`; null si no se especifica. */
     readonly sex: string | null,
@@ -65,6 +65,8 @@ export interface MrzFields {
 const NUMBER_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789';
 const SAMPLE_NAMES: Record<string, string> = { ERIKSSON: 'ANNA<MARIA', SAMPLE: 'JOHN', EXAMPLE: 'JANE<ROE' };
 const UNKNOWN_DATE = '<<<<<<';
+/** Año, mes o día desconocido. */
+const UNKNOWN_PART = '<<';
 const WEIGHTS = [7, 3, 1] as const;
 
 const rtrimFiller = (s: string): string => s.replace(/<+$/, '');
@@ -77,7 +79,8 @@ const rtrimFiller = (s: string): string => s.replace(/<+$/, '');
  * Valida el formato, los componentes (tipo de documento, sexo, fechas, caracteres de
  * emisor, nacionalidad y nombre) y los dígitos de control del número de documento,
  * nacimiento, vencimiento, datos opcionales (TD3) y el compuesto. Una fecha
- * desconocida (`<<<<<<`) lleva `<` o `0` como dígito.
+ * desconocida (`<<<<<<`) lleva `<` o `0` como dígito. El nacimiento puede conocerse solo
+ * en parte: el año, el mes o el día que falta lleva `<<` (Doc 9303-3, 4.8).
  */
 export abstract class AbstractMrz extends AbstractDocument implements GeneratesNumbers, ParsesNumbers<MrzData> {
   /** Primeras letras admitidas en el código de documento. */
@@ -210,7 +213,7 @@ export abstract class AbstractMrz extends AbstractDocument implements GeneratesN
       /^[A-Z<]{3}$/.test(f.nationality) &&
       /^[A-Z][A-Z<]*$/.test(f.name) &&
       SEXES.includes(f.sex) &&
-      AbstractMrz.validDate(f.birth, f.birthCheck) &&
+      AbstractMrz.validBirthDate(f.birth, f.birthCheck) &&
       AbstractMrz.validDate(f.expiry, f.expiryCheck);
     return valid ? null : ValidationError.Component;
   }
@@ -237,6 +240,17 @@ export abstract class AbstractMrz extends AbstractDocument implements GeneratesN
   /** Una fecha desconocida (`<<<<<<`) ya se validó en validDate(). */
   private static dateMatches(date: string, check: string): boolean {
     return date === UNKNOWN_DATE || AbstractMrz.matches(date, check);
+  }
+
+  /** Como validDate(), o con el año, el mes o el día desconocidos (`<<`). */
+  private static validBirthDate(date: string, check: string): boolean {
+    if (date === UNKNOWN_DATE || !/^(?:\d{2}|<<){3}$/.test(date)) {
+      return AbstractMrz.validDate(date, check);
+    }
+    // Sin mes se admite cualquier día hasta 31, como en enero.
+    const month = date.slice(2, 4);
+    const day = date.slice(4, 6);
+    return isValidDate(2000, month === UNKNOWN_PART ? 1 : int(month), day === UNKNOWN_PART ? 1 : int(day));
   }
 
   /** Fecha AAMMDD válida, o desconocida (`<<<<<<` con dígito `<` o `0`). */
